@@ -273,6 +273,55 @@ const CII_DATA = [
   { v: 'T', n: 'Cannot Locate' }, { v: 'U', n: 'Located' },
 ];
 
+// ==================== PATHWAY VALIDITY MAPS ====================
+// PIT -> Valid PTCs
+const PIT_PTC_MAP = {
+  'A': ['C','I'], 'B': ['O'], 'C': ['O','R'], 'D': ['O'], 'E': ['C','I'],
+  'F': ['C','I','M'], 'G': ['C','I'], 'H': ['O'], 'I': ['I','R'], 'J': ['I','R'],
+  'K': ['I','O'], 'L': ['C','I'], 'M': ['I','O'],
+  'N': ['C','I','M','O','R'], 'O': ['O'], 'P': ['O','R'], 'Q': ['C','I','M','O','R'],
+  'R': ['O'], 'S': ['C','I','M'], 'T': ['C','I','M'], 'V': ['I','O'], 'W': ['O'],
+  'X': ['I','R'], 'Y': ['I','R'], 'Z': ['C','I'], '1': ['I','O'],
+  '2': ['I','R'], '3': ['I','O','R'], '4': ['C','I','O','R'], '5': ['C','I','O'],
+  '6': ['I','R'], '7': ['C','I','M','O','R'], 'U': ['C','I','M','O','R','U']
+};
+
+// PTC -> Valid ATCs
+const PTC_ATC_MAP = {
+  'C': ['15','43','47','89','7A','9B'],
+  'I': ['00','01','02','03','04','05','06','10','11','12','13','17','20','29','65','66','67','68','69','70','71','72','73','74','75','90','91','95','0A','3A','6A','9A','7B','6D','0F'],
+  'M': ['08','19','25','26','0A','5A','5B','6B','2C'],
+  'O': ['12','18','29','37','43','48','50','65','66','67','68','69','70','71','72','73','74','75','77','90','92','93','2A','8A','8B','0C','4D'],
+  'R': ['07','18','37','43','47','2A','8A','0G'],
+  'U': ['00','01','02','03','04','05','06','07','08','10','11','12','13','15','17','18','19','20','25','26','29','37','43','47','48','50','65','66','67','68','69','70','71','72','73','74','75','77','89','90','91','92','93','95','0A','2A','3A','5A','6A','7A','8A','9A','5B','6B','7B','8B','9B','0C','2C','4D','6D','0F','0G','UK']
+};
+
+// ==================== VIABILITY CHECK FUNCTION ====================
+const isViable = (field, value, acct) => {
+  const getPrimary = (arr) => (Array.isArray(arr) ? arr.filter(v => v && !v.startsWith('_'))[0] : null) || null;
+  
+  const selectedPIT = getPrimary(acct?.pit || []);
+  const selectedPTC = getPrimary(acct?.ptc || []);
+
+  if (field === 'pit') return true; // PIT is always viable
+  
+  if (field === 'ptc') {
+    if (!selectedPIT) return true; // No PIT selected, all PTCs viable
+    const validPTCs = PIT_PTC_MAP[selectedPIT] || [];
+    return validPTCs.includes(value) || value === 'U';
+  }
+  
+  if (field === 'atc') {
+    if (!selectedPTC) return true; // No PTC selected, all ATCs viable
+    const validATCs = PTC_ATC_MAP[selectedPTC] || PTC_ATC_MAP['U'];
+    const atcData = ATC_DATA.find(a => a.v === value);
+    if (atcData?.obs) return false; // Obsolete is never viable
+    return validATCs.includes(value) || value === 'UK';
+  }
+  
+  return true; // Other fields always viable
+};
+
 // ==================== MINI FIELD INFO POPUP ====================
 const MiniFieldPopup = ({ fieldKey, info, onClose }) => {
   if (!info) return null;
@@ -531,7 +580,8 @@ const MultiSelect = ({ values, onChange, field, options, acct }) => {
 
             {filtered.map(item => {
               const isObs = item.obs;
-              const rowColor = isObs ? 'text-red-500 line-through' : 'text-emerald-400';
+              const viable = isViable(field, item.v, acct);
+              const rowColor = isObs ? 'text-red-500 line-through' : (!viable ? 'text-red-500' : 'text-emerald-400');
               const hasFullInfo = field === 'pit' && PIT_FIELD_INFO[item.v];
 
               return (
@@ -599,6 +649,150 @@ const TextInput = ({ value, onChange, field }) => {
         placeholder={`Enter ${def?.label}...`}
         className="w-full bg-slate-900 border-2 border-slate-600 rounded-lg px-4 py-3 focus:border-emerald-500 focus:outline-none"
       />
+    </div>
+  );
+};
+
+// ==================== ANALYZE PANEL ====================
+const AnalyzePanel = ({ acct }) => {
+  const [showResults, setShowResults] = useState(false);
+  
+  const getPrimary = (arr) => (Array.isArray(arr) ? arr.filter(v => v && !v.startsWith('_'))[0] : null) || null;
+  
+  const selectedPIT = getPrimary(acct?.pit || []);
+  const selectedPTC = getPrimary(acct?.ptc || []);
+  const selectedATC = getPrimary(acct?.atc || []);
+  const selectedASC = getPrimary(acct?.asc || []);
+
+  const runAnalysis = () => {
+    setShowResults(true);
+  };
+
+  const errors = [];
+  const warnings = [];
+  const successes = [];
+
+  // Check PIT->PTC validity
+  if (selectedPIT && selectedPTC) {
+    const validPTCs = PIT_PTC_MAP[selectedPIT] || [];
+    if (!validPTCs.includes(selectedPTC) && selectedPTC !== 'U') {
+      const pitData = PIT_DATA.find(p => p.v === selectedPIT);
+      const ptcData = PTC_DATA.find(p => p.v === selectedPTC);
+      errors.push({
+        type: 'PIT→PTC',
+        msg: `PTC "${selectedPTC}" (${ptcData?.n}) is INVALID for PIT "${selectedPIT}" (${pitData?.n})`,
+        detail: `Valid PTCs for ${pitData?.n}: ${validPTCs.join(', ')}`
+      });
+    } else {
+      successes.push(`PIT "${selectedPIT}" → PTC "${selectedPTC}" ✓`);
+    }
+  }
+
+  // Check PTC->ATC validity
+  if (selectedPTC && selectedATC) {
+    const validATCs = PTC_ATC_MAP[selectedPTC] || PTC_ATC_MAP['U'];
+    const atcData = ATC_DATA.find(a => a.v === selectedATC);
+    if (atcData?.obs) {
+      errors.push({
+        type: 'ATC',
+        msg: `ATC "${selectedATC}" is OBSOLETE and should NOT be used`,
+        detail: 'Per CRRG guidelines, obsolete codes must not be reported'
+      });
+    } else if (!validATCs.includes(selectedATC) && selectedATC !== 'UK') {
+      const ptcData = PTC_DATA.find(p => p.v === selectedPTC);
+      errors.push({
+        type: 'PTC→ATC',
+        msg: `ATC "${selectedATC}" (${atcData?.n}) is INVALID for PTC "${selectedPTC}" (${ptcData?.n})`,
+        detail: `This combination violates Metro 2 format rules`
+      });
+    } else {
+      successes.push(`PTC "${selectedPTC}" → ATC "${selectedATC}" ✓`);
+    }
+  }
+
+  // Check K1 requirements
+  const pitData = PIT_DATA.find(p => p.v === selectedPIT);
+  const atcData = ATC_DATA.find(a => a.v === selectedATC);
+  if ((pitData?.k1 || atcData?.k1) && !acct.k1) {
+    warnings.push({
+      type: 'K1',
+      msg: 'K1 Segment REQUIRED for this account type',
+      detail: 'Debt buyer/collection accounts must include original creditor information per FDCPA §809(a)'
+    });
+  }
+
+  // Check for missing required fields
+  if (!selectedPIT) warnings.push({ type: 'PIT', msg: 'No PIT selected', detail: 'Primary Industry Type is required' });
+  if (!selectedPTC) warnings.push({ type: 'PTC', msg: 'No PTC selected', detail: 'Portfolio Type Code is required' });
+  if (!selectedATC) warnings.push({ type: 'ATC', msg: 'No ATC selected', detail: 'Account Type Code is required' });
+  if (!selectedASC) warnings.push({ type: 'ASC', msg: 'No ASC selected', detail: 'Account Status Code is required' });
+
+  const hasContent = selectedPIT || selectedPTC || selectedATC || selectedASC;
+
+  return (
+    <div className="mt-4">
+      <button
+        onClick={runAnalysis}
+        disabled={!hasContent}
+        className={`w-full py-3 rounded-xl font-bold text-lg transition ${
+          hasContent 
+            ? 'bg-gradient-to-r from-emerald-600 to-cyan-600 text-white hover:from-emerald-500 hover:to-cyan-500 shadow-lg' 
+            : 'bg-slate-700 text-gray-500 cursor-not-allowed'
+        }`}
+      >
+        🔍 ANALYZE NOW
+      </button>
+
+      {showResults && hasContent && (
+        <div className="mt-4 space-y-3">
+          {/* ERRORS */}
+          {errors.length > 0 && (
+            <div className="bg-red-900/30 border-2 border-red-500 rounded-xl p-4">
+              <div className="text-red-400 font-bold text-lg mb-2">❌ PATHWAY ERRORS ({errors.length})</div>
+              {errors.map((e, i) => (
+                <div key={i} className="mb-2 last:mb-0">
+                  <div className="text-red-300 font-semibold">[{e.type}] {e.msg}</div>
+                  <div className="text-red-200/70 text-sm ml-4">{e.detail}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* WARNINGS */}
+          {warnings.length > 0 && (
+            <div className="bg-yellow-900/30 border-2 border-yellow-500 rounded-xl p-4">
+              <div className="text-yellow-400 font-bold text-lg mb-2">⚠️ WARNINGS ({warnings.length})</div>
+              {warnings.map((w, i) => (
+                <div key={i} className="mb-2 last:mb-0">
+                  <div className="text-yellow-300 font-semibold">[{w.type}] {w.msg}</div>
+                  <div className="text-yellow-200/70 text-sm ml-4">{w.detail}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* SUCCESS */}
+          {errors.length === 0 && warnings.length === 0 && (
+            <div className="bg-emerald-900/30 border-2 border-emerald-500 rounded-xl p-4">
+              <div className="text-emerald-400 font-bold text-lg mb-2">✅ PATHWAY VALID</div>
+              <div className="text-emerald-300">All selected values form a valid Metro 2 pathway!</div>
+              {successes.map((s, i) => (
+                <div key={i} className="text-emerald-200/70 text-sm">{s}</div>
+              ))}
+            </div>
+          )}
+
+          {/* VALID COMBINATIONS */}
+          {successes.length > 0 && errors.length > 0 && (
+            <div className="bg-slate-800 border border-slate-600 rounded-xl p-3">
+              <div className="text-gray-400 text-sm mb-1">Valid combinations:</div>
+              {successes.map((s, i) => (
+                <div key={i} className="text-emerald-400 text-sm">{s}</div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };
@@ -758,6 +952,9 @@ export default function RP2016GMM2BOT() {
                       ))}
                     </div>
                   </div>
+
+                  {/* ANALYZE NOW BUTTON & VALIDATION */}
+                  <AnalyzePanel acct={acct} />
 
                   <PathwayDisplay acct={acct} />
                 </div>
